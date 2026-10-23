@@ -1115,7 +1115,7 @@ Roshan Kumar
 
 
 
-Computer Science \& Data Science
+Computer Science & Data Science
 
 
 
