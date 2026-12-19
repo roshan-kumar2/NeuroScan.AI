@@ -1,7 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
+
+import {
+  PieChart,
+  Pie,
+  Cell,
+  Tooltip,
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+} from "recharts";
+
 import "../styles/Dashboard.css";
+import { API_URL } from "../config/api";
 
 function Dashboard() {
   const navigate = useNavigate();
@@ -10,18 +25,19 @@ function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    fetchDashboardData();
-  }, []);
+  /* =========================================================
+     FETCH DASHBOARD DATA
+     ========================================================= */
 
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = useCallback(async () => {
     try {
       setLoading(true);
       setError("");
 
-     const response = await axios.get(
-  "https://neuroscan-ai-4glb.onrender.com/history"
-);
+      const response = await axios.get(
+        `${API_URL}/history`
+      );
+
       if (response.data?.success) {
         setScans(response.data.scans || []);
       } else {
@@ -36,8 +52,11 @@ function Dashboard() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
+  useEffect(() => {
+    fetchDashboardData();
+  }, [fetchDashboardData]);
 
   /* =========================================================
      STATISTICS
@@ -45,16 +64,15 @@ function Dashboard() {
 
   const totalScans = scans.length;
 
-  const tumorScans = scans.filter(
-    (scan) =>
-      scan.prediction &&
-      scan.prediction.toLowerCase() !== "notumor"
+  const tumorScans = scans.filter((scan) =>
+    ["glioma", "meningioma", "pituitary"].includes(
+      scan.prediction?.toLowerCase()
+    )
   ).length;
 
   const noTumorScans = scans.filter(
     (scan) =>
-      scan.prediction &&
-      scan.prediction.toLowerCase() === "notumor"
+      scan.prediction?.toLowerCase() === "notumor"
   ).length;
 
   const averageConfidence =
@@ -66,22 +84,72 @@ function Dashboard() {
         ) / totalScans
       : 0;
 
-
   /* =========================================================
-     FORMAT DATE
+     CLASSIFICATION DISTRIBUTION
      ========================================================= */
 
-  const formatDate = (dateValue) => {
-    if (!dateValue) {
-      return "—";
-    }
+  const classificationData = [
+    {
+      name: "Glioma",
+      key: "glioma",
+      color: "#087cff",
+    },
+    {
+      name: "Meningioma",
+      key: "meningioma",
+      color: "#7657d9",
+    },
+    {
+      name: "Pituitary",
+      key: "pituitary",
+      color: "#ed8b1c",
+    },
+    {
+      name: "No Tumor",
+      key: "notumor",
+      color: "#25a267",
+    },
+  ].map((item) => ({
+    ...item,
+    value: scans.filter(
+      (scan) =>
+        scan.prediction?.toLowerCase() === item.key
+    ).length,
+  }));
+
+  const classifiedTotal = classificationData.reduce(
+    (sum, item) => sum + item.value,
+    0
+  );
+
+  /* =========================================================
+     DATE HELPERS
+     ========================================================= */
+
+  const parseScanDate = (dateValue) => {
+    if (!dateValue) return null;
+
+    const timestamp = dateValue.replace(" ", "T");
 
     const date = new Date(
-      dateValue.replace(" ", "T") + "Z"
+      /(?:Z|[+-]\d{2}:\d{2})$/i.test(timestamp)
+        ? timestamp
+        : `${timestamp}Z`
     );
 
-    if (Number.isNaN(date.getTime())) {
-      return dateValue;
+    return Number.isNaN(date.getTime())
+      ? null
+      : date;
+  };
+
+  const getDateKey = (date) =>
+    `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+
+  const formatDate = (dateValue) => {
+    const date = parseScanDate(dateValue);
+
+    if (!date) {
+      return dateValue || "—";
     }
 
     return date.toLocaleString("en-IN", {
@@ -93,42 +161,89 @@ function Dashboard() {
     });
   };
 
+  /* =========================================================
+     LAST 7 DAYS SCAN ACTIVITY
+     ========================================================= */
+
+  const scanActivity = Array.from(
+    { length: 7 },
+    (_, index) => {
+      const date = new Date();
+
+      date.setDate(
+        date.getDate() - (6 - index)
+      );
+
+      const dateKey = getDateKey(date);
+
+      const count = scans.filter((scan) => {
+        const scanDate = parseScanDate(
+          scan.created_at
+        );
+
+        if (!scanDate) return false;
+
+        return getDateKey(scanDate) === dateKey;
+      }).length;
+
+      return {
+        date: date.toLocaleDateString("en-IN", {
+          day: "numeric",
+          month: "short",
+        }),
+        scans: count,
+      };
+    }
+  );
+
+  const weeklyScans = scanActivity.reduce(
+    (sum, day) => sum + day.scans,
+    0
+  );
 
   /* =========================================================
      PREDICTION LABEL
      ========================================================= */
 
   const formatPrediction = (prediction) => {
-    if (!prediction) {
-      return "Unknown";
-    }
+    if (!prediction) return "Unknown";
 
-    if (prediction.toLowerCase() === "notumor") {
-      return "No Tumor";
-    }
+    const names = {
+      glioma: "Glioma",
+      meningioma: "Meningioma",
+      pituitary: "Pituitary Tumor",
+      notumor: "No Tumor",
+    };
 
     return (
-      prediction.charAt(0).toUpperCase() +
-      prediction.slice(1)
+      names[prediction.toLowerCase()] ||
+      prediction
     );
   };
-
 
   /* =========================================================
      PREDICTION CLASS
      ========================================================= */
 
   const getPredictionClass = (prediction) => {
-    if (
-      prediction &&
-      prediction.toLowerCase() === "notumor"
-    ) {
+    const value = prediction?.toLowerCase();
+
+    if (value === "notumor") {
       return "prediction-normal";
     }
 
-    return "prediction-tumor";
+    if (
+      ["glioma", "meningioma", "pituitary"].includes(value)
+    ) {
+      return "prediction-tumor";
+    }
+
+    return "";
   };
 
+  /* =========================================================
+     DASHBOARD UI
+     ========================================================= */
 
   return (
     <div className="dashboard-page">
@@ -144,15 +259,12 @@ function Dashboard() {
             NEUROSCAN.AI
           </div>
 
-          <h1>
-            Dashboard
-          </h1>
+          <h1>Dashboard</h1>
 
           <p>
             Overview of your brain MRI analysis activity.
           </p>
         </div>
-
 
         <button
           className="dashboard-new-scan"
@@ -163,14 +275,13 @@ function Dashboard() {
 
       </div>
 
-
       {/* =====================================================
           STAT CARDS
           ===================================================== */}
 
       <div className="dashboard-stats">
 
-        {/* TOTAL */}
+        {/* TOTAL SCANS */}
 
         <div className="dashboard-stat-card">
 
@@ -179,12 +290,10 @@ function Dashboard() {
           </div>
 
           <div>
-            <span>
-              Total Scans
-            </span>
+            <span>Total Scans</span>
 
             <strong>
-              {loading ? "—" : totalScans}
+              {loading || error ? "—" : totalScans}
             </strong>
 
             <small>
@@ -194,8 +303,7 @@ function Dashboard() {
 
         </div>
 
-
-        {/* TUMOR */}
+        {/* TUMOR PREDICTIONS */}
 
         <div className="dashboard-stat-card">
 
@@ -204,12 +312,10 @@ function Dashboard() {
           </div>
 
           <div>
-            <span>
-              Tumor Detected
-            </span>
+            <span>Tumor Predictions</span>
 
             <strong>
-              {loading ? "—" : tumorScans}
+              {loading || error ? "—" : tumorScans}
             </strong>
 
             <small>
@@ -218,7 +324,6 @@ function Dashboard() {
           </div>
 
         </div>
-
 
         {/* NO TUMOR */}
 
@@ -229,12 +334,10 @@ function Dashboard() {
           </div>
 
           <div>
-            <span>
-              No Tumor
-            </span>
+            <span>No Tumor Predictions</span>
 
             <strong>
-              {loading ? "—" : noTumorScans}
+              {loading || error ? "—" : noTumorScans}
             </strong>
 
             <small>
@@ -244,8 +347,7 @@ function Dashboard() {
 
         </div>
 
-
-        {/* CONFIDENCE */}
+        {/* AVERAGE CONFIDENCE */}
 
         <div className="dashboard-stat-card">
 
@@ -254,12 +356,10 @@ function Dashboard() {
           </div>
 
           <div>
-            <span>
-              Avg. Confidence
-            </span>
+            <span>Avg. Confidence</span>
 
             <strong>
-              {loading
+              {loading || error || totalScans === 0
                 ? "—"
                 : `${averageConfidence.toFixed(2)}%`}
             </strong>
@@ -273,6 +373,259 @@ function Dashboard() {
 
       </div>
 
+      {/* =====================================================
+          DASHBOARD ANALYTICS
+          ===================================================== */}
+
+      {!loading && !error && (
+
+        <div className="dashboard-analytics">
+
+          {/* CLASSIFICATION DISTRIBUTION */}
+
+          <div className="analytics-card">
+
+            <div className="analytics-header">
+
+              <h2>
+                Classification Distribution
+              </h2>
+
+              <p>
+                Breakdown of AI model predictions
+              </p>
+
+            </div>
+
+            {classifiedTotal > 0 ? (
+
+              <>
+
+                <div className="donut-chart">
+
+                  <ResponsiveContainer
+                    width="100%"
+                    height={240}
+                  >
+
+                    <PieChart>
+
+                      <Pie
+                        data={classificationData}
+                        dataKey="value"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        innerRadius="55%"
+                        outerRadius="80%"
+                        paddingAngle={2}
+                        stroke="none"
+                      >
+
+                        {classificationData.map(
+                          (item) => (
+                            <Cell
+                              key={item.key}
+                              fill={item.color}
+                            />
+                          )
+                        )}
+
+                      </Pie>
+
+                      <Tooltip />
+
+                    </PieChart>
+
+                  </ResponsiveContainer>
+
+                  <div className="donut-center">
+
+                    <strong>
+                      {classifiedTotal}
+                    </strong>
+
+                    <span>
+                      Classified Scans
+                    </span>
+
+                  </div>
+
+                </div>
+
+                {/* CHART LEGEND */}
+
+                <div className="classification-legend">
+
+                  {classificationData.map((item) => (
+
+                    <div
+                      className="classification-item"
+                      key={item.key}
+                    >
+
+                      <span
+                        className="classification-dot"
+                        style={{
+                          background: item.color,
+                        }}
+                      />
+
+                      <span>
+                        {item.name}
+                      </span>
+
+                      <strong>
+                        {item.value}
+                      </strong>
+
+                    </div>
+
+                  ))}
+
+                </div>
+
+              </>
+
+            ) : (
+
+              <div className="analytics-empty">
+                No classification data available.
+              </div>
+
+            )}
+
+          </div>
+
+          {/* =================================================
+              SCAN ACTIVITY CHART
+              ================================================= */}
+
+          <div className="analytics-card">
+
+            <div className="analytics-header">
+
+              <h2>
+                Scan Activity
+              </h2>
+
+              <p>
+                MRI analyses performed in the last 7 days
+              </p>
+
+            </div>
+
+            <div className="activity-chart">
+
+              <ResponsiveContainer
+                width="100%"
+                height={290}
+              >
+
+                <AreaChart
+                  data={scanActivity}
+                  margin={{
+                    top: 15,
+                    right: 15,
+                    left: -20,
+                    bottom: 5,
+                  }}
+                >
+
+                  <defs>
+
+                    <linearGradient
+                      id="scanGradient"
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
+                    >
+
+                      <stop
+                        offset="5%"
+                        stopColor="#087cff"
+                        stopOpacity={0.3}
+                      />
+
+                      <stop
+                        offset="95%"
+                        stopColor="#087cff"
+                        stopOpacity={0.02}
+                      />
+
+                    </linearGradient>
+
+                  </defs>
+
+                  <CartesianGrid
+                    strokeDasharray="4 4"
+                    vertical={false}
+                    stroke="#e2e8f0"
+                  />
+
+                  <XAxis
+                    dataKey="date"
+                    tick={{
+                      fontSize: 11,
+                      fill: "#607994",
+                    }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+
+                  <YAxis
+                    allowDecimals={false}
+                    domain={[0, "auto"]}
+                    tick={{
+                      fontSize: 11,
+                      fill: "#607994",
+                    }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+
+                  <Tooltip />
+
+                  <Area
+                    type="monotone"
+                    dataKey="scans"
+                    name="MRI Scans"
+                    stroke="#087cff"
+                    strokeWidth={3}
+                    fill="url(#scanGradient)"
+                    dot={{
+                      r: 4,
+                      fill: "#087cff",
+                    }}
+                    activeDot={{
+                      r: 6,
+                    }}
+                  />
+
+                </AreaChart>
+
+              </ResponsiveContainer>
+
+            </div>
+
+            <div className="activity-summary">
+
+              <span>
+                Scans in the last 7 days
+              </span>
+
+              <strong>
+                {weeklyScans}
+              </strong>
+
+            </div>
+
+          </div>
+
+        </div>
+
+      )}
 
       {/* =====================================================
           RECENT SCANS
@@ -285,6 +638,7 @@ function Dashboard() {
           <div className="table-header">
 
             <div>
+
               <h2>
                 Recent Scans
               </h2>
@@ -292,6 +646,7 @@ function Dashboard() {
               <p>
                 Latest MRI classification results
               </p>
+
             </div>
 
             <button
@@ -303,21 +658,21 @@ function Dashboard() {
 
           </div>
 
-
           {/* LOADING */}
 
           {loading && (
 
             <div className="dashboard-message">
-              <div className="loading-spinner"></div>
+
+              <div className="loading-spinner" />
 
               <p>
                 Loading scan history...
               </p>
+
             </div>
 
           )}
-
 
           {/* ERROR */}
 
@@ -343,8 +698,7 @@ function Dashboard() {
 
           )}
 
-
-          {/* EMPTY */}
+          {/* EMPTY STATE */}
 
           {!loading &&
             !error &&
@@ -373,10 +727,9 @@ function Dashboard() {
 
               </div>
 
-          )}
+            )}
 
-
-          {/* TABLE */}
+          {/* RECENT SCANS TABLE */}
 
           {!loading &&
             !error &&
@@ -387,29 +740,22 @@ function Dashboard() {
                 <table className="dashboard-table">
 
                   <thead>
+
                     <tr>
-                      <th>
-                        ID
-                      </th>
 
-                      <th>
-                        MRI Image
-                      </th>
+                      <th>ID</th>
 
-                      <th>
-                        Prediction
-                      </th>
+                      <th>MRI Image</th>
 
-                      <th>
-                        Confidence
-                      </th>
+                      <th>Prediction</th>
 
-                      <th>
-                        Date & Time
-                      </th>
+                      <th>Confidence</th>
+
+                      <th>Date & Time</th>
+
                     </tr>
-                  </thead>
 
+                  </thead>
 
                   <tbody>
 
@@ -424,9 +770,14 @@ function Dashboard() {
                           </td>
 
                           <td>
-                            <span className="image-name">
+
+                            <span
+                              className="image-name"
+                              title={scan.image_name}
+                            >
                               {scan.image_name}
                             </span>
+
                           </td>
 
                           <td>
@@ -436,9 +787,11 @@ function Dashboard() {
                                 scan.prediction
                               )}`}
                             >
+
                               {formatPrediction(
                                 scan.prediction
                               )}
+
                             </span>
 
                           </td>
@@ -446,23 +799,27 @@ function Dashboard() {
                           <td>
 
                             <strong className="confidence-value">
+
                               {Number(
                                 scan.confidence || 0
                               ).toFixed(2)}
                               %
+
                             </strong>
 
                           </td>
 
                           <td className="date-value">
+
                             {formatDate(
                               scan.created_at
                             )}
+
                           </td>
 
                         </tr>
 
-                    ))}
+                      ))}
 
                   </tbody>
 
@@ -470,10 +827,9 @@ function Dashboard() {
 
               </div>
 
-          )}
+            )}
 
         </div>
-
 
         {/* ===================================================
             QUICK ACTIONS
@@ -489,16 +845,19 @@ function Dashboard() {
             Access common NeuroScan.AI functions.
           </p>
 
+          {/* ANALYZE MRI */}
 
           <button
             onClick={() => navigate("/upload")}
             className="quick-action primary-action"
           >
+
             <span className="quick-icon">
               ↑
             </span>
 
             <span>
+
               <strong>
                 Analyze MRI
               </strong>
@@ -506,23 +865,26 @@ function Dashboard() {
               <small>
                 Upload a new brain MRI scan
               </small>
+
             </span>
 
-            <b>
-              →
-            </b>
+            <b>→</b>
+
           </button>
 
+          {/* SCAN HISTORY */}
 
           <button
             onClick={() => navigate("/history")}
             className="quick-action"
           >
+
             <span className="quick-icon">
               ◷
             </span>
 
             <span>
+
               <strong>
                 Scan History
               </strong>
@@ -530,23 +892,26 @@ function Dashboard() {
               <small>
                 View all previous analyses
               </small>
+
             </span>
 
-            <b>
-              →
-            </b>
+            <b>→</b>
+
           </button>
 
+          {/* HOME */}
 
           <button
             onClick={() => navigate("/")}
             className="quick-action"
           >
+
             <span className="quick-icon">
               ⌂
             </span>
 
             <span>
+
               <strong>
                 Home
               </strong>
@@ -554,17 +919,16 @@ function Dashboard() {
               <small>
                 Return to NeuroScan.AI home
               </small>
+
             </span>
 
-            <b>
-              →
-            </b>
+            <b>→</b>
+
           </button>
 
         </div>
 
       </div>
-
 
       {/* =====================================================
           MEDICAL NOTICE
@@ -578,8 +942,9 @@ function Dashboard() {
 
         NeuroScan.AI provides AI-assisted image
         classification for research and educational
-        assistance. Results should not be considered
-        a medical diagnosis.
+        purposes. Model confidence does not represent
+        clinical certainty. Results should not be
+        considered a medical diagnosis.
 
       </div>
 

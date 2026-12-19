@@ -41,3 +41,7 @@ npm-debug.log*
 # OS files
 .DS_Store
 Thumbs.db
+# SQLite temporary files
+*.db-journal
+*.db-wal
+*.db-shm

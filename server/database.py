@@ -102,3 +102,18 @@ def get_scan_by_id(scan_id):
         return dict(scan)
 
     return None
+def delete_scan(scan_id):
+    connection = get_connection()
+
+    try:
+        cursor = connection.execute("""
+            DELETE FROM scan_history
+            WHERE id = ?
+        """, (scan_id,))
+
+        connection.commit()
+
+        return cursor.rowcount > 0
+
+    finally:
+        connection.close()

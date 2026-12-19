@@ -12,7 +12,8 @@ from database import (
     init_database,
     save_scan,
     get_all_scans,
-    get_scan_by_id
+    get_scan_by_id,
+    delete_scan
 )
 
 
@@ -381,7 +382,48 @@ def history_detail(scan_id):
 
         }), 500
 
+# --------------------------------------------------
+# DELETE SCAN
+# --------------------------------------------------
 
+@app.route("/history/<int:scan_id>", methods=["DELETE"])
+def history_delete(scan_id):
+
+    # Restrict deletion to local development.
+    if os.environ.get("ENABLE_LOCAL_DELETE") != "1":
+        return jsonify({
+            "success": False,
+            "error": "Scan deletion is disabled."
+        }), 403
+
+    if request.remote_addr not in ("127.0.0.1", "::1"):
+        return jsonify({
+            "success": False,
+            "error": "Local access required."
+        }), 403
+
+    try:
+        deleted = delete_scan(scan_id)
+
+        if not deleted:
+            return jsonify({
+                "success": False,
+                "error": "Scan not found"
+            }), 404
+
+        return jsonify({
+            "success": True,
+            "message": "Scan deleted successfully",
+            "scan_id": scan_id
+        })
+
+    except Exception as e:
+        print("Delete scan error:", str(e))
+
+        return jsonify({
+            "success": False,
+            "error": "Unable to delete scan."
+        }), 500
 # --------------------------------------------------
 # START SERVER
 # --------------------------------------------------

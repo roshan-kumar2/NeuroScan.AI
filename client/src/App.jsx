@@ -1,3 +1,5 @@
+import { generateReport } from "./utils/generateReport";
+import { API_URL } from "./config/api";
 import { useState } from "react";
 import axios from "axios";
 
@@ -78,7 +80,7 @@ function UploadPage() {
       formData.append("image", file);
 
     const response = await axios.post(
-  "https://neuroscan-ai-4glb.onrender.com/predict",
+  `${API_URL}/predict`,
   formData
 );
 
@@ -601,10 +603,24 @@ function ResultPage() {
 
           <div className="result-actions">
 
-            <button
-              className="result-primary"
-              onClick={() => navigate("/upload")}
-            >
+  <button
+    className="result-primary"
+    onClick={async () => {
+      try {
+        await generateReport(result, preview);
+      } catch (error) {
+        console.error("Report generation failed:", error);
+        alert("Unable to generate the PDF report.");
+      }
+    }}
+  >
+    Download PDF Report
+  </button>
+
+  <button
+    className="result-primary"
+    onClick={() => navigate("/upload")}
+  >
               Analyze Another MRI
             </button>
 
